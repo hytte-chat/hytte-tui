@@ -1,0 +1,4 @@
+/hytte-tui
+/dist/
+*.test
+.env
