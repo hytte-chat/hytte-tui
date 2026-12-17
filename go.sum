@@ -150,3 +150,5 @@ gopkg.in/check.v1 v0.0.0-20161208181325-20d25e280405/go.mod h1:Co6ibVJAznAaIkqp8
 gopkg.in/yaml.v3 v3.0.0-20200313102051-9f266ea9e77c/go.mod h1:K4uyk7z7BCEPqu6E+C64Yfv1cQ7kz7rIZviUmN+EgEM=
 gopkg.in/yaml.v3 v3.0.1 h1:fxVm/GzAzEWqLHuvctI91KS9hhNmmWOoWu0XTYJS7CA=
 gopkg.in/yaml.v3 v3.0.1/go.mod h1:K4uyk7z7BCEPqu6E+C64Yfv1cQ7kz7rIZviUmN+EgEM=
+hyttechat.com/hytte v1.0.7 h1:WHciTuPYo2ai2TjtgmL8bYGIyTeQV4L+VCioasQcU2s=
+hyttechat.com/hytte v1.0.7/go.mod h1:KCa5L68ZvQfERdZM9FKEr4UStaySuiLJEB5wb6ykZbI=

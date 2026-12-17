@@ -13,7 +13,7 @@ require (
 	github.com/zalando/go-keyring v0.2.9
 	golang.org/x/image v0.49.0
 	golang.org/x/term v0.49.0
-	hyttechat.com/hytte v0.0.0-00010101000000-000000000000
+	hyttechat.com/hytte v1.0.7
 )
 
 require (
@@ -64,7 +64,3 @@ require (
 	golang.org/x/sys v0.51.0 // indirect
 	golang.org/x/text v0.45.0 // indirect
 )
-
-// Until hytte publishes a release with pkg/client and pkg/e2e, build against
-// the sibling checkout. Swap for a tagged version before releasing.
-replace hyttechat.com/hytte => ../hytte

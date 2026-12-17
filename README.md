@@ -19,11 +19,14 @@ Everything is encrypted, decrypted, and signed locally in your terminal — iden
 ## Quick Start
 
 ```bash
-# Build from source (with hytte checked out alongside hytte-tui)
+# Install with Go
+go install hyttechat.com/hytte-tui@latest
+
+# Or build from source
 go build -o hytte-tui .
 
 # Connect to your hytte server
-./hytte-tui -s https://chat.example.com -u alice
+hytte-tui -s https://chat.example.com -u alice
 ```
 
 You can also set `HYTTE_SERVER` and `HYTTE_USER` in your shell environment, or let `hytte-tui` remember your last server and username in its non-secret config file.
