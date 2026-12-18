@@ -23,9 +23,21 @@ import (
 	"hyttechat.com/hytte-tui/internal/search"
 	"hyttechat.com/hytte-tui/internal/ui"
 	"hyttechat.com/hytte/pkg/client"
+	"hyttechat.com/hytte/pkg/update"
 )
 
-var version = "dev"
+var (
+	version          = "dev"
+	releasePubKeyHex = "790aeec464373a158ce257bb90adc5b84c3a2e8c7b56fbdd9f71078ac79a0825"
+)
+
+func newUpdater() *update.Client {
+	return &update.Client{
+		Repo:       "hytte-chat/hytte-tui",
+		BinaryName: "hytte-tui",
+		PubKeyHex:  releasePubKeyHex,
+	}
+}
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
@@ -50,6 +62,7 @@ func run(args []string) error {
 		downloadDir string
 		imagesMode  string
 		showVersion bool
+		doUpdate    bool
 	)
 
 	fs.StringVar(&serverFlag, "server", "", "hytte server URL (env: HYTTE_SERVER)")
@@ -66,6 +79,7 @@ func run(args []string) error {
 	fs.StringVar(&imagesMode, "images", "auto", "inline image protocol: auto, kitty, sixel, iterm2, halfblocks, or off")
 	fs.BoolVar(&showVersion, "version", false, "print version and exit")
 	fs.BoolVar(&showVersion, "v", false, "shorthand for -version")
+	fs.BoolVar(&doUpdate, "update", false, "update hytte-tui to the latest release and exit")
 
 	fs.Usage = func() {
 		fmt.Fprintf(os.Stderr, "hytte-tui %s — end-to-end encrypted terminal client for hytte\n\n", version)
@@ -87,6 +101,11 @@ func run(args []string) error {
 	if showVersion {
 		fmt.Printf("hytte-tui %s\n", version)
 		return nil
+	}
+	if doUpdate {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return newUpdater().Run(ctx, version, os.Stdout)
 	}
 
 	prefs := auth.LoadPrefs()
@@ -241,6 +260,16 @@ func run(args []string) error {
 		}
 	}()
 
+	// Check for newer releases in the background (silent on dev builds / network errors).
+	updateNotice := make(chan string, 1)
+	go func() {
+		uCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		if latest, err := newUpdater().Check(uCtx, version); err == nil && latest != "" {
+			updateNotice <- latest
+		}
+	}()
+
 	_, runProgErr := prog.Run()
 	cancelRun()
 
@@ -253,6 +282,11 @@ func run(args []string) error {
 	}
 	if fatalRunErr != nil && !model.LoggedOut() {
 		return fatalRunErr
+	}
+	select {
+	case latest := <-updateNotice:
+		fmt.Fprintf(os.Stderr, "Update available: hytte-tui %s → %s (run `hytte-tui --update`)\n", version, latest)
+	default:
 	}
 	return nil
 }

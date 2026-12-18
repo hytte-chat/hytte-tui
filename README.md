@@ -45,6 +45,7 @@ You can also set `HYTTE_SERVER` and `HYTTE_USER` in your shell environment, or l
 | `-no-cache` | `false` | Keep local search index in memory only |
 | `-downloads` | `.` | Directory for decrypted attachment downloads |
 | `-images` | `auto` | Inline image protocol (`auto`, `kitty`, `sixel`, `iterm2`, `halfblocks`, `off`) |
+| `-update` | `false` | Download, verify (Ed25519 + SHA-256), and install the latest release in place |
 | `-v`, `-version` | `false` | Print version and exit |
 
 ## Keybindings

@@ -4,6 +4,14 @@ All notable changes to `hytte-tui` will be documented in this file.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-18
+
+### Added
+- **Signed self-updates (`--update`):** Download, verify (Ed25519 `checksums.txt.sig` + SHA-256 via `hyttechat.com/hytte/pkg/update`), and install the latest `hytte-tui` release in place, with a non-blocking update notice printed on exit when a newer release is available.
+- Ed25519 release checksum signatures (`checksums.txt.sig`) alongside Sigstore cosign bundles in GitHub Releases.
+
+## [0.1.0] - 2026-12-17
+
 ### Added
 - Full-screen Nord-themed terminal chat client built with Bubble Tea, Lip Gloss, and Glamour on top of `hyttechat.com/hytte/pkg/client`.
 - Zero-plaintext end-to-end encryption: Argon2id password + TOTP sign-in with OS keyring session persistence (graceful fallback to per-start password prompt on headless/SSH systems; no secret written to disk).
