@@ -17,6 +17,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -83,6 +85,15 @@ func TrustPath(server, user string) string {
 		return ""
 	}
 	return filepath.Join(dir, "hytte-tui", "trust-"+accountHash(server, user)+".json")
+}
+
+// SeenPath returns the per-account replay-guard file (envelope UUIDs seen),
+// next to the trust pins.
+func SeenPath(server, user string) string {
+	if p := TrustPath(server, user); p != "" {
+		return strings.TrimSuffix(p, ".json") + ".seen.json"
+	}
+	return ""
 }
 
 // SearchCachePath returns the per-account encrypted local search index path
@@ -193,6 +204,7 @@ func SignIn(ctx context.Context, o Options, p *Prompter) (*client.Client, bool, 
 		if s, err := LoadSession(o.Server, o.Username); err == nil {
 			cfg.Session = s
 			cfg.Trust = resolveTrust(o, o.Username)
+			cfg.SeenPath = SeenPath(o.Server, o.Username)
 			c, err := client.New(cfg)
 			if err == nil {
 				return c, true, nil
@@ -209,6 +221,7 @@ func SignIn(ctx context.Context, o Options, p *Prompter) (*client.Client, bool, 
 	}
 	cfg.Session = nil
 	cfg.Trust = resolveTrust(o, user)
+	cfg.SeenPath = SeenPath(o.Server, user)
 	c, err := client.New(cfg)
 	if err != nil {
 		return nil, false, err
@@ -248,13 +261,15 @@ func NormalizeServer(raw string) string {
 		return ""
 	}
 	if !strings.Contains(s, "://") {
-		lower := strings.ToLower(s)
-		if strings.HasPrefix(lower, "localhost") ||
-			strings.HasPrefix(lower, "127.") ||
-			strings.HasPrefix(lower, "[::1]") {
-			s = "http://" + s
-		} else {
-			s = "https://" + s
+		// L-11: only downgrade to plain http for an exact "localhost" host
+		// or a real loopback IP — not for "localhost.evil.com" or
+		// "127.attacker.example".
+		s = "https://" + s
+		if u, err := url.Parse(s); err == nil {
+			host := strings.ToLower(u.Hostname())
+			if ip := net.ParseIP(host); host == "localhost" || (ip != nil && ip.IsLoopback()) {
+				s = "http://" + strings.TrimPrefix(s, "https://")
+			}
 		}
 	}
 	return strings.TrimRight(s, "/")

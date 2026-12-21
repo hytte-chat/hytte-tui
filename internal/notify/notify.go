@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"github.com/gen2brain/beeep"
+
+	"hyttechat.com/hytte-tui/internal/render"
 )
 
 // Notifier controls terminal bell and OS desktop notifications.
@@ -50,7 +52,8 @@ func (n *Notifier) Alert(title, body string) {
 		_, _ = fmt.Fprint(w, "\a")
 	}
 	if n.Desktop {
-		b := strings.TrimSpace(body)
+		title = render.SanitizeInline(title)
+		b := strings.TrimSpace(render.SanitizeText(body))
 		if len([]rune(b)) > 160 {
 			b = string([]rune(b)[:159]) + "…"
 		}

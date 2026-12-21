@@ -12,12 +12,14 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/charmbracelet/glamour"
 	"github.com/charmbracelet/glamour/ansi"
 	"github.com/charmbracelet/glamour/styles"
 	"github.com/charmbracelet/lipgloss"
 
+	"hyttechat.com/hytte-tui/internal/media"
 	"hyttechat.com/hytte-tui/internal/theme"
 	"hyttechat.com/hytte/pkg/client"
 	"hyttechat.com/hytte/pkg/e2e"
@@ -125,8 +127,9 @@ var (
 
 // OSC8Link wraps label in an OSC 8 terminal hyperlink pointing to targetURL,
 // styled with Nord Frost underline. Control bytes are stripped from targetURL
-// to prevent escape sequence injection.
+// to prevent escape sequence injection, and the label is sanitized.
 func OSC8Link(targetURL, label string) string {
+	label = SanitizeInline(label)
 	cleanURL := sanitizeOSC8URL(targetURL)
 	if cleanURL == "" {
 		return label
@@ -138,7 +141,7 @@ func OSC8Link(targetURL, label string) string {
 func sanitizeOSC8URL(raw string) string {
 	var b strings.Builder
 	for _, r := range strings.TrimSpace(raw) {
-		if r < 0x20 || r == 0x7f {
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) || isBidiControl(r) || r == utf8.RuneError {
 			continue
 		}
 		b.WriteRune(r)
@@ -428,7 +431,7 @@ func (m *Markdown) Render(raw string, width int) string {
 	}
 	m.mu.Unlock()
 
-	text := ReplaceShortcodes(strings.TrimSpace(raw))
+	text := ReplaceShortcodes(strings.TrimSpace(SanitizeText(raw)))
 	if text == "" {
 		return ""
 	}
@@ -518,7 +521,7 @@ func FormatPoll(st theme.Styles, p *e2e.PollPayload, ps *client.PollState, talli
 		totalVoters = ps.TotalVoters
 	}
 	fmt.Fprintf(&b, "%s  %s\n",
-		lipgloss.NewStyle().Foreground(theme.Snow2).Bold(true).Render("📊 "+p.Question),
+		lipgloss.NewStyle().Foreground(theme.Snow2).Bold(true).Render("📊 "+SanitizeInline(p.Question)),
 		lipgloss.NewStyle().Foreground(theme.Frost2).Render("("+strings.Join(meta, " · ")+")"),
 	)
 
@@ -549,7 +552,7 @@ func FormatPoll(st theme.Styles, p *e2e.PollPayload, ps *client.PollState, talli
 		if myVotes[opt.ID] {
 			mark = st.PollVoted.Render(fmt.Sprintf("[%d✓]", i+1))
 		}
-		fmt.Fprintf(&b, "%s %-18s %s %3d%% (%d)\n", mark, truncateRunes(opt.Label, 18), bar, pct, cnt)
+		fmt.Fprintf(&b, "%s %-18s %s %3d%% (%d)\n", mark, truncateRunes(SanitizeInline(opt.Label), 18), bar, pct, cnt)
 	}
 	hint := "press 1-" + strconv.Itoa(len(p.Options)) + " on selected message to vote"
 	if ps != nil && ps.ClosedAt > 0 {
@@ -585,7 +588,7 @@ func FormatReactions(st theme.Styles, reactions []client.Reaction, me string) st
 		if len(r.Users) == 0 {
 			continue
 		}
-		em := r.Emoji
+		em := SanitizeInline(r.Emoji)
 		if em == "" {
 			em = "?"
 		}
@@ -605,24 +608,24 @@ func FormatReactions(st theme.Styles, reactions []client.Reaction, me string) st
 	return strings.Join(chips, " ")
 }
 
-// FormatAttachment renders one encrypted file attachment chip.
+// FormatAttachment renders one encrypted file attachment chip. The play/open
+// hint is only offered for allowlisted media types; everything else is
+// save-only (M-9). The sender-controlled name is sanitized (H-4).
 func FormatAttachment(st theme.Styles, a e2e.Attachment) string {
-	name := a.Name
+	name := SanitizeInline(a.Name)
 	if name == "" {
 		name = "attachment"
 	}
-	mt := strings.ToLower(strings.TrimSpace(a.Type))
-	ext := strings.ToLower(strings.TrimSpace(name))
 	icon := "📎"
 	hint := "o:save"
-	switch {
-	case strings.HasPrefix(mt, "video/") || strings.HasSuffix(ext, ".mp4") || strings.HasSuffix(ext, ".webm") || strings.HasSuffix(ext, ".mkv") || strings.HasSuffix(ext, ".mov"):
+	switch media.SafeMediaKind(a.Type, a.Name) {
+	case media.KindVideo:
 		icon = "🎬"
 		hint = "p:play · o:save"
-	case strings.HasPrefix(mt, "audio/") || strings.HasSuffix(ext, ".mp3") || strings.HasSuffix(ext, ".ogg") || strings.HasSuffix(ext, ".opus") || strings.HasSuffix(ext, ".wav"):
+	case media.KindAudio:
 		icon = "🎵"
 		hint = "p:play · o:save"
-	case strings.HasPrefix(mt, "image/") || strings.HasSuffix(ext, ".png") || strings.HasSuffix(ext, ".jpg") || strings.HasSuffix(ext, ".jpeg") || strings.HasSuffix(ext, ".gif") || strings.HasSuffix(ext, ".webp"):
+	case media.KindImage:
 		icon = "🖼 "
 		hint = "p:open · o:save"
 	}

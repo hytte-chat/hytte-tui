@@ -16,6 +16,7 @@ import (
 	"image/gif"
 	_ "image/jpeg"
 	"image/png"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -280,10 +281,28 @@ func DecodeImage(data []byte, mimeType, name string, maxCols, maxRows int) (*Pre
 	if maxRows < 4 {
 		maxRows = 4
 	}
-	if IsGIF(mimeType, name) || bytes.HasPrefix(data, []byte("GIF8")) {
+	// M-8: bound memory before any pixel buffer is allocated. Header
+	// dimensions are checked with DecodeConfig, and GIF frame counts/areas
+	// by walking the block structure, so decompression bombs never decode.
+	if len(data) > MaxInlineImageBytes {
+		return nil, errImageTooLarge
+	}
+	cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return nil, err
+	}
+	if format == "gif" {
+		if err := checkDims(cfg.Width, cfg.Height, maxGIFSide, maxGIFPixels); err != nil {
+			return nil, err
+		}
+		if _, _, err := gifFrameBudget(data); err != nil {
+			return nil, err
+		}
 		if g, err := gif.DecodeAll(bytes.NewReader(data)); err == nil && len(g.Image) > 0 {
 			return renderGIF(g, proto, maxCols, maxRows)
 		}
+	} else if err := checkDims(cfg.Width, cfg.Height, maxImageSide, maxImagePixels); err != nil {
+		return nil, err
 	}
 	img, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
@@ -519,17 +538,25 @@ func wrapTmuxPassthrough(seq string) string {
 
 // ExtractVideoThumb extracts the first frame of a decrypted video attachment
 // using ffmpeg (if installed on PATH) and renders it using the active protocol.
-func ExtractVideoThumb(ctx context.Context, data []byte, name string, maxCols, maxRows int) (*Preview, error) {
+//
+// M-8: the container is identified from the bytes (never the sender's
+// filename), ffmpeg is pinned to that demuxer and to local file/pipe
+// protocols, probing is bounded, and its output is size-capped.
+func ExtractVideoThumb(ctx context.Context, data []byte, maxCols, maxRows int) (*Preview, error) {
 	if ActiveProtocol() == termimg.Unsupported {
 		return nil, errors.New("inline images disabled")
+	}
+	if len(data) > MaxVideoThumbBytes {
+		return nil, errors.New("video too large for thumbnail")
+	}
+	kind, ext := SniffMedia(data)
+	demuxer := ffmpegDemuxer[ext]
+	if kind != KindVideo || demuxer == "" {
+		return nil, errors.New("not a supported video container")
 	}
 	ffmpeg, err := exec.LookPath("ffmpeg")
 	if err != nil {
 		return nil, ErrNoFFmpeg
-	}
-	ext := filepath.Ext(name)
-	if len(ext) > 8 {
-		ext = ".mp4"
 	}
 	tmp, err := os.CreateTemp("", "hytte-vthumb-*"+ext)
 	if err != nil {
@@ -552,16 +579,39 @@ func ExtractVideoThumb(ctx context.Context, data []byte, name string, maxCols, m
 	tctx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(tctx, ffmpeg,
+		"-nostdin",
+		"-hide_banner",
 		"-loglevel", "error",
-		"-i", tmpPath,
+		"-protocol_whitelist", "file,pipe",
+		"-probesize", "5M",
+		"-analyzeduration", "2M",
+		"-f", demuxer,
+		"-i", "file:"+tmpPath,
 		"-frames:v", "1",
+		"-vf", "scale='min(1280,iw)':-2",
 		"-f", "image2pipe",
 		"-vcodec", "png",
-		"-",
+		"pipe:1",
 	)
-	pngBytes, err := cmd.Output()
-	if err != nil || len(pngBytes) == 0 {
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("extracting video thumbnail: %w", err)
+	}
+	pngBytes, readErr := io.ReadAll(io.LimitReader(stdout, MaxInlineImageBytes+1))
+	_, _ = io.Copy(io.Discard, stdout)
+	waitErr := cmd.Wait()
+	switch {
+	case readErr != nil:
+		return nil, fmt.Errorf("extracting video thumbnail: %w", readErr)
+	case waitErr != nil:
+		return nil, fmt.Errorf("extracting video thumbnail: %w", waitErr)
+	case len(pngBytes) == 0:
+		return nil, errors.New("extracting video thumbnail: no frame")
+	case len(pngBytes) > MaxInlineImageBytes:
+		return nil, errImageTooLarge
 	}
 	prev, err := DecodeImage(pngBytes, "image/png", "frame.png", maxCols, maxRows)
 	if err != nil {
@@ -590,8 +640,8 @@ func (v *TempVault) Write(name string, data []byte) (string, error) {
 		_ = os.Chmod(d, 0o700)
 		v.dir = d
 	}
-	base := filepath.Base(strings.TrimSpace(name))
-	if base == "" || base == "." || base == "/" {
+	base := strings.TrimLeft(filepath.Base(strings.TrimSpace(name)), ".")
+	if base == "" || base == "/" || strings.ContainsAny(base, "/\\\x00") {
 		base = "media.bin"
 	}
 	dst := filepath.Join(v.dir, fmt.Sprintf("%d-%s", time.Now().UnixNano(), base))
