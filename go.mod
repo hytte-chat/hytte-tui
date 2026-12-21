@@ -5,8 +5,8 @@ go 1.26.10
 require (
 	github.com/aymanbagabas/go-osc52/v2 v2.0.1
 	github.com/blacktop/go-termimg v0.1.26
-	github.com/charmbracelet/bubbles v0.21.0
-	github.com/charmbracelet/bubbletea v1.3.10
+	github.com/charmbracelet/bubbles v1.0.1
+	github.com/charmbracelet/bubbletea v1.3.11
 	github.com/charmbracelet/glamour v1.0.1
 	github.com/charmbracelet/lipgloss v1.1.1
 	github.com/gen2brain/beeep v0.12.0
