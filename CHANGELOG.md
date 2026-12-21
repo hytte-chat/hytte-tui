@@ -4,6 +4,20 @@ All notable changes to `hytte-tui` will be documented in this file.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-21
+
+### Security
+- **Terminal escape sequences:** control and escape sequences are stripped from all text that comes from the server or other users (messages, names, channel topics, attachment names, notifications), so a message can't rewrite your terminal or hide content.
+- **Safe attachment saving:** attachment names are cleaned and length-limited, files are never written outside the chosen folder, and an existing file is never overwritten.
+- **Opening attachments (`p` / `/open`):** only files whose actual content is a known image, audio or video format are opened, and the file extension and player are chosen from that check, not from the sender's claim. Anything else must be saved instead.
+- **Previews:** image dimensions and animated GIF frames are checked before decoding, attachments with an unknown size aren't auto-previewed, and preview downloads are capped at the declared size. Video thumbnails still work, with `ffmpeg` restricted to local input, the detected container type, and bounded probing and output.
+- **Server addresses:** plain `http://` is only used for exactly `localhost` or a loopback IP; look-alike hosts such as `localhost.example.com` now use `https://`.
+- **Replay protection survives restarts:** seen message IDs are kept in a `.seen.json` file next to the trust pins.
+
+### Changed
+- Requires `hyttechat.com/hytte` v1.2.0.
+- Editing one of your own messages re-sends its attachment names in cleaned-up form.
+
 ## [0.2.0] - 2026-12-18
 
 ### Added
