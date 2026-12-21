@@ -285,19 +285,19 @@ func (m *Model) bindClientHandlers(c *client.Client) {
 	c.Handle(client.Handlers{
 		Ready: func() { m.emit(evReady{}) },
 		Message: func(msg *client.Message) {
-			m.emit(evMessage{msg: msg})
+			m.emit(evMessage{msg: sanitizeMessage(msg)})
 		},
 		Edit: func(msg *client.Message) {
-			m.emit(evEdit{msg: msg})
+			m.emit(evEdit{msg: sanitizeMessage(msg)})
 		},
 		Reaction: func(msg *client.Message) {
-			m.emit(evReaction{msg: msg})
+			m.emit(evReaction{msg: sanitizeMessage(msg)})
 		},
 		Delete: func(ch int64, id int) {
 			m.emit(evDelete{channel: ch, id: id})
 		},
 		Thread: func(root *client.Message) {
-			m.emit(evThread{root: root})
+			m.emit(evThread{root: sanitizeMessage(root)})
 		},
 		Channel: func(ch client.Channel) {
 			m.emit(evChannel{ch: ch})
@@ -309,16 +309,16 @@ func (m *Model) bindClientHandlers(c *client.Client) {
 			m.emit(evUser{user: u})
 		},
 		Presence: func(user, status string) {
-			m.emit(evPresence{user: user, status: status})
+			m.emit(evPresence{user: render.SanitizeInline(user), status: render.SanitizeInline(status)})
 		},
 		Typing: func(ch int64, parent int, user string) {
-			m.emit(evTyping{channel: ch, parent: parent, user: user})
+			m.emit(evTyping{channel: ch, parent: parent, user: render.SanitizeInline(user)})
 		},
 		PollUpdate: func(ch int64, id int, state *client.PollState) {
 			m.emit(evPollUpdate{channel: ch, id: id, state: state})
 		},
 		ServerError: func(text string) {
-			m.emit(evServerError{text: text})
+			m.emit(evServerError{text: render.SanitizeInline(text)})
 		},
 		Disconnected: func(err error) {
 			m.emit(evDisconnected{err: err})
@@ -390,11 +390,18 @@ func (m *Model) refreshFromClient() {
 		return
 	}
 	m.users = m.client.Users()
+	for i := range m.users {
+		m.users[i] = sanitizeUser(m.users[i])
+	}
 	m.userByName = make(map[string]client.User, len(m.users))
 	for _, u := range m.users {
 		m.userByName[u.Name] = u
 	}
-	m.channels = sortChannels(m.client.Channels(), m.userByName, m.me())
+	chs := m.client.Channels()
+	for i := range chs {
+		chs[i] = sanitizeChannel(chs[i])
+	}
+	m.channels = sortChannels(chs, m.userByName, m.me())
 }
 
 func sortChannels(chs []client.Channel, users map[string]client.User, me string) []client.Channel {
@@ -479,7 +486,7 @@ func (m *Model) findMessage(chID int64, msgID int) *client.Message {
 func (m *Model) setFlash(text string, isErr bool) tea.Cmd {
 	m.flashID++
 	id := m.flashID
-	m.flash = text
+	m.flash = render.SanitizeInline(text)
 	m.flashErr = isErr
 	return tea.Tick(4*time.Second, func(time.Time) tea.Msg {
 		return clearFlashMsg{id: id}

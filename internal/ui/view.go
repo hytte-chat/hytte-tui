@@ -395,7 +395,7 @@ func (m *Model) renderOneMessage(msg *client.Message, width int, selected bool) 
 
 	switch {
 	case msg.Err != nil:
-		parts = append(parts, m.styles.MsgWarn.Render("🔒 "+msg.Err.Error()))
+		parts = append(parts, m.styles.MsgWarn.Render("🔒 "+render.SanitizeInline(msg.Err.Error())))
 	case msg.Poll != nil:
 		tallies := map[string]int{}
 		myVotes := map[string]bool{}

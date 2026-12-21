@@ -22,6 +22,12 @@ func TestNormalizeServer(t *testing.T) {
 		{"localhost:8080", "http://localhost:8080"},
 		{"127.0.0.1:8080/", "http://127.0.0.1:8080"},
 		{"[::1]:8080", "http://[::1]:8080"},
+		{"LocalHost:8080", "http://LocalHost:8080"},
+		// L-11: look-alike hosts must not be downgraded to plaintext.
+		{"localhost.evil.com", "https://localhost.evil.com"},
+		{"localhostattacker.com:8080", "https://localhostattacker.com:8080"},
+		{"127.attacker.example", "https://127.attacker.example"},
+		{"[::1].evil.com", "https://[::1].evil.com"},
 	}
 	for _, tc := range cases {
 		if got := NormalizeServer(tc.in); got != tc.want {

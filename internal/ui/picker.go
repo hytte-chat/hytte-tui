@@ -80,10 +80,7 @@ func (fp *FilePicker) Reload() {
 	fp.Entries = nil
 
 	if fp.Mode == PickerDownload {
-		name := filepath.Base(strings.TrimSpace(fp.Attachment.Name))
-		if name == "" || name == "." || name == "/" {
-			name = "hytte-attachment"
-		}
+		name := sanitizeDownloadName(fp.Attachment.Name)
 		fp.Entries = append(fp.Entries, PickerEntry{
 			Name:       fmt.Sprintf("Save %q in this folder", name),
 			Path:       fp.Dir,

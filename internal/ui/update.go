@@ -676,7 +676,7 @@ func (m *Model) loadHistoryCmd(chID int64, parent, before int) tea.Cmd {
 			channel: chID,
 			parent:  parent,
 			before:  before,
-			msgs:    msgs,
+			msgs:    sanitizeMessages(msgs),
 			more:    more,
 			err:     err,
 		}
@@ -820,12 +820,9 @@ func (m *Model) downloadAttachmentCmd(a e2e.Attachment, destDir string) tea.Cmd 
 		if err != nil {
 			return actionResultMsg{err: fmt.Errorf("download %s: %w", a.Name, err)}
 		}
-		base := filepath.Base(strings.TrimSpace(a.Name))
-		if base == "" || base == "." || base == "/" {
-			base = "hytte-attachment"
-		}
-		dst := uniquePath(filepath.Join(dir, base))
-		if err := os.WriteFile(dst, plain, 0o600); err != nil {
+		// M-4: never trust the sender's filename for the destination path.
+		dst, err := createUnique(dir, sanitizeDownloadName(a.Name), plain)
+		if err != nil {
 			return actionResultMsg{err: err}
 		}
 		return actionResultMsg{flash: fmt.Sprintf("Decrypted & saved %s (%s)", dst, render.HumanBytes(int64(len(plain))))}
@@ -838,7 +835,6 @@ func (m *Model) playAttachmentCmd(a e2e.Attachment) tea.Cmd {
 	}
 	c := m.client
 	vault := m.tempVault
-	isAV := media.IsVideo(a.Type, a.Name) || media.IsAudio(a.Type, a.Name)
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 		defer cancel()
@@ -846,7 +842,15 @@ func (m *Model) playAttachmentCmd(a e2e.Attachment) tea.Cmd {
 		if err != nil {
 			return actionResultMsg{err: fmt.Errorf("download %s: %w", a.Name, err)}
 		}
-		dst, err := vault.Write(a.Name, plain)
+		// M-9: the handed-off file's extension (and so the program the OS
+		// picks) comes only from sniffing the decrypted bytes against an
+		// allowlist of media containers, never from the sender's name/type.
+		kind, ext := media.SniffMedia(plain)
+		if kind == "" {
+			return actionResultMsg{err: fmt.Errorf("%s is not a recognized image, audio or video file — press o to save it instead", a.Name)}
+		}
+		isAV := kind != media.KindImage
+		dst, err := vault.Write("attachment"+ext, plain)
 		if err != nil {
 			return actionResultMsg{err: err}
 		}
@@ -882,8 +886,11 @@ func (m *Model) queuePreviewsCmd(msgs []*client.Message) tea.Cmd {
 			if att.URL == "" || m.previews[att.URL] != nil || m.previewLoading[att.URL] || m.previewFailed[att.URL] {
 				continue
 			}
-			isImg := media.IsImage(att.Type, att.Name) && (att.Size <= 0 || att.Size <= media.MaxInlineImageBytes)
-			isVid := media.IsVideo(att.Type, att.Name) && (att.Size <= 0 || att.Size <= media.MaxVideoThumbBytes)
+			// M-8: unknown sizes are not auto-previewed, and only allowlisted
+			// media kinds are; the bytes are re-checked after download.
+			kind := media.SafeMediaKind(att.Type, att.Name)
+			isImg := kind == media.KindImage && att.Size > 0 && att.Size <= media.MaxInlineImageBytes
+			isVid := kind == media.KindVideo && att.Size > 0 && att.Size <= media.MaxVideoThumbBytes
 			if !isImg && !isVid {
 				continue
 			}
@@ -893,15 +900,23 @@ func (m *Model) queuePreviewsCmd(msgs []*client.Message) tea.Cmd {
 			cmds = append(cmds, func() tea.Msg {
 				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 				defer cancel()
-				plain, err := c.Download(ctx, a)
+				// Ciphertext is the declared size plus encryption overhead.
+				plain, err := c.DownloadLimit(ctx, a, a.Size+64<<10)
 				if err != nil {
 					return mediaPreviewMsg{url: a.URL, err: err}
 				}
+				if int64(len(plain)) > a.Size {
+					return mediaPreviewMsg{url: a.URL, err: fmt.Errorf("attachment larger than declared size")}
+				}
+				kind, _ := media.SniffMedia(plain)
 				var prev *media.Preview
-				if isImg {
+				switch {
+				case isImg && kind == media.KindImage:
 					prev, err = media.DecodeImage(plain, a.Type, a.Name, maxCols, maxRows)
-				} else {
-					prev, err = media.ExtractVideoThumb(ctx, plain, a.Name, maxCols, maxRows)
+				case isVid && kind == media.KindVideo:
+					prev, err = media.ExtractVideoThumb(ctx, plain, maxCols, maxRows)
+				default:
+					err = fmt.Errorf("attachment content does not match its type")
 				}
 				return mediaPreviewMsg{url: a.URL, preview: prev, err: err}
 			})
@@ -1848,21 +1863,6 @@ func expandHome(p string) string {
 	if strings.HasPrefix(p, "~/") {
 		if home, err := os.UserHomeDir(); err == nil {
 			return filepath.Join(home, p[2:])
-		}
-	}
-	return p
-}
-
-func uniquePath(p string) string {
-	if _, err := os.Stat(p); os.IsNotExist(err) {
-		return p
-	}
-	ext := filepath.Ext(p)
-	stem := strings.TrimSuffix(p, ext)
-	for i := 1; i < 1000; i++ {
-		cand := fmt.Sprintf("%s-%d%s", stem, i, ext)
-		if _, err := os.Stat(cand); os.IsNotExist(err) {
-			return cand
 		}
 	}
 	return p
