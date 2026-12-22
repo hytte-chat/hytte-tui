@@ -1,41 +1,61 @@
 package ui
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
 
 	"hyttechat.com/hytte/pkg/client"
 	"hyttechat.com/hytte/pkg/e2e"
 )
 
-func TestOrderFavourites(t *testing.T) {
-	chs := []client.Channel{{ID: 1}, {ID: 2}, {ID: 3}, {ID: 4}}
-	got := orderFavourites(chs, []int64{4, 2, 99})
-	var ids []int64
-	for _, c := range got {
-		ids = append(ids, c.ID)
+func TestLayoutSidebar(t *testing.T) {
+	chs := []client.Channel{
+		{ID: 1, Name: "general", Kind: client.KindChannel, LastID: 10},
+		{ID: 2, Name: "ops", Kind: client.KindChannel, LastID: 30},
+		{ID: 3, Name: "alpha", Kind: client.KindChannel, LastID: 20},
+		{ID: 4, Kind: client.KindDM, Members: []string{"me", "bob"}},
 	}
-	if want := []int64{4, 2, 1, 3}; !equalIDs(ids, want) {
-		t.Fatalf("order = %v, want %v", ids, want)
-	}
-	if got := orderFavourites(chs, nil); got[0].ID != 1 {
-		t.Fatal("no favourites changed the order")
-	}
-}
-
-func equalIDs(a, b []int64) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
+	label := func(ch client.Channel) string { return ch.Name }
+	ids := func(chs []client.Channel) (out []int64) {
+		for _, c := range chs {
+			out = append(out, c.ID)
 		}
+		return out
 	}
-	return true
+	// No layout: Channels then Direct messages, no empty Favourites.
+	out, groups := LayoutSidebar(chs, client.ApplySidebarOps(nil), label)
+	if !equalIDs(ids(out), []int64{1, 2, 3, 4}) || len(groups) != 2 || groups[0].title != "CHANNELS" || groups[1].title != "DIRECT MESSAGES" {
+		t.Fatalf("default: %v %+v", ids(out), groups)
+	}
+	p := client.ApplySidebarOps(nil, client.PlaceChannel(4, client.FavouritesSection), client.AddSection("w", "Work"),
+		client.PlaceChannel(1, "w"), client.PlaceChannel(2, "w"), client.PlaceChannel(3, "w"), client.PlaceChannel(99, "w"),
+		client.AddSection("e", "Empty"))
+	out, groups = LayoutSidebar(chs, p, label)
+	if !equalIDs(ids(out), []int64{4, 1, 2, 3}) {
+		t.Fatalf("manual: %v", ids(out))
+	}
+	var titles []string
+	for _, g := range groups {
+		titles = append(titles, g.title)
+	}
+	// Empty custom sections stay (to move conversations there); Direct
+	// messages is gone (its only conversation is a favourite).
+	if strings.Join(titles, ",") != "FAVOURITES,WORK,EMPTY,CHANNELS" || len(groups[2].idxs) != 0 {
+		t.Fatalf("groups = %v", titles)
+	}
+	out, _ = LayoutSidebar(chs, client.ApplySidebarOps(p, client.SortSection("w", client.SortAlpha)), label)
+	if !equalIDs(ids(out), []int64{4, 3, 1, 2}) {
+		t.Fatalf("A–Z: %v", ids(out))
+	}
+	out, _ = LayoutSidebar(chs, client.ApplySidebarOps(p, client.SortSection("w", client.SortRecent)), label)
+	if !equalIDs(ids(out), []int64{4, 2, 3, 1}) {
+		t.Fatalf("recent: %v", ids(out))
+	}
 }
 
 func TestMentionsMeWithGroups(t *testing.T) {
@@ -89,7 +109,7 @@ func TestBotCommandsResolveAndComplete(t *testing.T) {
 	if len(comp) != 1 || comp[0].Insert != "/roll " {
 		t.Fatalf("completions = %+v", comp)
 	}
-	if comp := slashCompletions("/sch", cmds, 6); len(comp) != 1 || comp[0].Insert != "/scheduled " {
+	if comp := slashCompletions("/sch", cmds, 6); len(comp) != 2 || comp[0].Insert != "/scheduled " || comp[1].Insert != "/schedule " {
 		t.Fatalf("built-in completion = %+v", comp)
 	}
 	if slashCompletions("/roll 2", cmds, 6) != nil || slashCompletions("hi /ro", cmds, 6) != nil {
@@ -185,9 +205,7 @@ func TestQuoteForwardVoiceRenderSafely(t *testing.T) {
 
 func TestFavouritesEphemeralsAndScheduledView(t *testing.T) {
 	m, _ := newTestModel(t)
-	m.favs = []int64{2}
-	m.favSet = map[int64]bool{2: true}
-	m.channels = orderFavourites(m.channels, m.favs)
+	m.changeSidebar(client.PlaceChannel(2, client.FavouritesSection))
 	side := ansi.Strip(m.renderSidebar(30, 20))
 	fi, ci := strings.Index(side, "FAVOURITES"), strings.Index(side, "CHANNELS")
 	if fi < 0 || ci < fi || strings.Index(side, "ops") > ci {
@@ -221,12 +239,218 @@ func TestFavouritesEphemeralsAndScheduledView(t *testing.T) {
 			t.Fatalf("missing %q in:\n%s", want, ov)
 		}
 	}
-	m.handleScheduledKey("down")
+	m.handleScheduledKey(tea.KeyMsg{Type: tea.KeyDown})
 	if m.modalCursor != 1 {
 		t.Fatal("cursor didn't move")
 	}
-	m.handleScheduledKey("q")
+	m.handleScheduledKey(runes("q"))
 	if m.overlay != OverlayNone {
 		t.Fatal("q didn't close")
 	}
+}
+
+func runes(s string) tea.KeyMsg { return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(s)} }
+
+func TestParseWhen(t *testing.T) {
+	loc := time.FixedZone("CET", 3600)
+	now := time.Date(2026, 12, 22, 14, 10, 30, 0, loc) // a Tuesday
+	for in, want := range map[string]string{
+		"in 30m hello":           "2026-12-22 14:40 hello",
+		"in 2h hello":            "2026-12-22 16:10 hello",
+		"IN 1d x":                "2026-12-23 14:10 x",
+		"in 1.5h x":              "2026-12-22 15:40 x",
+		"15:30 hi there":         "2026-12-22 15:30 hi there",
+		"9:00 later":             "2026-12-23 09:00 later",
+		"9am x":                  "2026-12-23 09:00 x",
+		"5:15pm x":               "2026-12-22 17:15 x",
+		"12am x":                 "2026-12-23 00:00 x",
+		"tomorrow standup notes": "2026-12-23 09:00 standup notes",
+		"tomorrow 14:00 x":       "2026-12-23 14:00 x",
+		"today 17:00 x":          "2026-12-22 17:00 x",
+		"mon 9:00 x":             "2026-12-28 09:00 x",
+		"tue 15:00 x":            "2026-12-22 15:00 x",
+		"tuesday 9:00 x":         "2026-12-29 09:00 x",
+		"sun x":                  "2026-12-27 09:00 x",
+		"2027-01-05 08:00 x":     "2027-01-05 08:00 x",
+		"2027-01-05 x":           "2027-01-05 09:00 x",
+		"2027-01-05T08:30 x":     "2027-01-05 08:30 x",
+		"in 3h":                  "2026-12-22 17:10 ",
+	} {
+		got, rest, err := ParseWhen(in, now)
+		if err != nil {
+			t.Errorf("%q: %v", in, err)
+			continue
+		}
+		if s := got.Format("2006-01-02 15:04") + " " + rest; s != want {
+			t.Errorf("%q = %q, want %q", in, s, want)
+		}
+	}
+	for _, in := range []string{"", "soon x", "in x", "in 5 years", "today x", "13pm x", "25:00 x", "9 x", "2026-12-01 09:00 x", "2028-01-01 x", "today 9:00 x"} {
+		if _, _, err := ParseWhen(in, now); err == nil {
+			t.Errorf("%q: no error", in)
+		}
+	}
+}
+
+func TestQuoteFlow(t *testing.T) {
+	m, _ := newTestModel(t)
+	m.focus = FocusMessages
+	m.msgCursor = 0 // alice's "Hello **world**"
+	m.Update(runes("Q"))
+	if m.quoting == nil || m.quoting.ID != 10 || m.focus != FocusComposer {
+		t.Fatalf("Q: quoting=%v focus=%v", m.quoting, m.focus)
+	}
+	label := ansi.Strip(m.renderComposer(100))
+	if !strings.Contains(label, "Quoting Alice: Hello **world**") || !strings.Contains(label, "Esc to cancel") {
+		t.Fatalf("composer:\n%s", label)
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if m.quoting != nil || !strings.Contains(m.flash, "Quote cancelled") {
+		t.Fatalf("esc: %v %q", m.quoting, m.flash)
+	}
+	// /quote no longer guesses a message.
+	m.composer.SetValue("/quote The quote")
+	m.submitComposer()
+	if m.quoting != nil || !strings.Contains(m.flash, "press Q") {
+		t.Fatalf("/quote: %q", m.flash)
+	}
+	// Undecryptable messages can't be quoted.
+	if m.startQuote(&client.Message{ID: 5, Author: "bob", Err: errors.New("no key")}); m.quoting != nil {
+		t.Fatal("quoted an undecryptable message")
+	}
+}
+
+func TestSidebarEditingKeys(t *testing.T) {
+	m, _ := newTestModel(t)
+	m.relayout()
+	m.focus = FocusSidebar
+	m.sideCursor = 1 // ops
+	m.Update(runes("f"))
+	if !m.isFavourite(2) || m.channels[0].ID != 2 || m.sideCursor != 0 {
+		t.Fatalf("f: fav=%v order=%v cursor=%d", m.isFavourite(2), m.channels, m.sideCursor)
+	}
+	// Sections overlay: new section through the prompt.
+	m.Update(runes("S"))
+	if m.overlay != OverlaySections {
+		t.Fatal("S didn't open sections")
+	}
+	m.Update(runes("n"))
+	for _, r := range "Projects" {
+		m.Update(runes(string(r)))
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if len(m.prefs.Sections) != 2 || m.prefs.Sections[1].Name != "Projects" || m.prompt != "" {
+		t.Fatalf("new section: %+v prompt=%q", m.prefs.Sections, m.prompt)
+	}
+	proj := m.prefs.Sections[1].ID
+	m.modalCursor = 1
+	m.Update(runes("s"))
+	if m.prefs.Section(proj).Sort != client.SortAlpha {
+		t.Fatal("s didn't sort A–Z")
+	}
+	m.Update(runes("s"))
+	m.Update(runes("s"))
+	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if m.overlay != OverlayNone {
+		t.Fatal("esc didn't close")
+	}
+
+	// Move general (now second) into Projects with m.
+	m.focus = FocusSidebar
+	m.sideCursor = 1
+	m.Update(runes("m"))
+	if m.overlay != OverlayMove {
+		t.Fatal("m didn't open move")
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if m.prefs.SectionOf(1) != proj || m.overlay != OverlayNone {
+		t.Fatalf("move: section=%q", m.prefs.SectionOf(1))
+	}
+	// Reorder in a manual section: ops after general, then ops up again.
+	m.changeSidebar(client.PlaceChannel(2, proj))
+	m.focus = FocusSidebar
+	for i, ch := range m.channels {
+		if ch.ID == 2 {
+			m.sideCursor = i
+		}
+	}
+	m.Update(runes("K"))
+	if s := m.prefs.Section(proj); len(s.Channels) != 2 || s.Channels[0] != 2 || m.channels[m.sideCursor].ID != 2 {
+		t.Fatalf("K: %v cursor on %d", s.Channels, m.channels[m.sideCursor].ID)
+	}
+	side := ansi.Strip(m.renderSidebar(30, 20))
+	if !strings.Contains(side, "PROJECTS") || strings.Index(side, "ops") > strings.Index(side, "general") {
+		t.Fatalf("sidebar:\n%s", side)
+	}
+	// A sorted section can't be reordered by hand.
+	m.changeSidebar(client.SortSection(proj, client.SortAlpha))
+	m.Update(runes("J"))
+	if !strings.Contains(m.flash, "sorted A–Z") {
+		t.Fatalf("J in a sorted section: %q", m.flash)
+	}
+	// Delete asks first.
+	m.openSectionsOverlay()
+	m.modalCursor = 1
+	m.Update(runes("d"))
+	if m.prefs.Section(proj) == nil || !strings.Contains(m.flash, "Press d again") {
+		t.Fatal("deleted without asking")
+	}
+	m.Update(runes("d"))
+	if m.prefs.Section(proj) != nil || m.prefs.SectionOf(1) != "" {
+		t.Fatal("not deleted")
+	}
+}
+
+func TestScheduledListKeys(t *testing.T) {
+	m, _ := newTestModel(t)
+	s := &client.Scheduled{ID: 7, Channel: 1, SendAt: time.Now().Add(2 * time.Hour), Status: "pending", Text: "draft", Editable: true}
+	m.overlay = OverlayScheduled
+	m.scheduled = []*client.Scheduled{s}
+	m.Update(runes("x"))
+	if !strings.Contains(m.flash, "Press x again") || m.confirmSched != 7 {
+		t.Fatalf("x: %q", m.flash)
+	}
+	m.Update(runes("j")) // anything else forgets the confirmation
+	if m.confirmSched != 0 {
+		t.Fatal("confirmation kept")
+	}
+	m.Update(runes("r"))
+	if m.prompt != "reschedule" {
+		t.Fatal("r didn't prompt")
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if m.prompt != "" || m.overlay != OverlayScheduled {
+		t.Fatal("esc should leave the prompt only")
+	}
+	m.Update(runes("e"))
+	if m.editingSched != s || m.composer.Value() != "draft" || m.overlay != OverlayNone {
+		t.Fatalf("e: %v %q", m.editingSched, m.composer.Value())
+	}
+	if l := ansi.Strip(m.renderComposer(100)); !strings.Contains(l, "Editing the message scheduled for") {
+		t.Fatalf("composer:\n%s", l)
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if m.editingSched != nil {
+		t.Fatal("esc didn't cancel the edit")
+	}
+	// /schedule explains itself.
+	m.composer.SetValue("/schedule soon hello")
+	m.submitComposer()
+	if !strings.Contains(m.flash, "can't read") {
+		t.Fatalf("flash = %q", m.flash)
+	}
+}
+
+func equalIDs(a, b []int64) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }

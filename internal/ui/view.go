@@ -120,18 +120,26 @@ func (m *Model) renderSidebar(width, height int) string {
 		lines = append(lines, m.styles.SideHeader.Width(innerW).Render(title))
 	}
 
-	section := ""
-	for i, ch := range m.channels {
-		if s := m.sidebarSection(ch); s != section {
-			if section != "" {
-				lines = append(lines, "")
-			}
-			section = s
-			addHead(s)
+	for gi, g := range m.sideGroups {
+		if gi > 0 {
+			lines = append(lines, "")
 		}
-		lines = append(lines, m.renderSidebarRow(i, ch, innerW))
+		title := g.title
+		if g.id == client.FavouritesSection {
+			title = "★ " + title
+		}
+		if g.id != "" && g.sort != client.SortManual {
+			title += map[string]string{client.SortAlpha: " · A–Z", client.SortRecent: " · RECENT"}[g.sort]
+		}
+		addHead(truncateStr(title, innerW))
+		for _, i := range g.idxs {
+			lines = append(lines, m.renderSidebarRow(i, m.channels[i], innerW))
+		}
+		if len(g.idxs) == 0 && g.id != "" {
+			lines = append(lines, m.styles.SideMuted.Width(innerW).Render("  (empty · m to move here)"))
+		}
 	}
-	if section == "" {
+	if len(m.sideGroups) == 0 {
 		addHead("CHANNELS")
 	}
 
@@ -616,6 +624,10 @@ func (m *Model) renderComposer(width int) string {
 	switch {
 	case m.editingMsg != nil:
 		label = m.styles.TopStatusWarn.Render(fmt.Sprintf("Editing #%d (Esc to cancel)", m.editingMsg.ID)) + "\n"
+	case m.editingSched != nil:
+		label = m.styles.TopStatusWarn.Render("Editing the message scheduled for "+formatWhen(m.editingSched.SendAt, time.Now())+" (Enter save · Esc cancel)") + "\n"
+	case m.quoting != nil:
+		label = m.styles.MsgThreadLink.Render(m.quoteLabel(width)) + "\n"
 	case m.composerTargetsThread():
 		label = m.styles.MsgThreadLink.Render(fmt.Sprintf("↳ Replying in thread #%d (Ctrl+T to leave thread)", m.threadRoot.ID)) + "\n"
 	}
@@ -753,6 +765,12 @@ func (m *Model) renderOverlay(_ string) string {
 	case OverlayScheduled:
 		body = m.renderScheduledOverlay(boxW)
 
+	case OverlaySections:
+		body = m.renderSectionsOverlay(boxW)
+
+	case OverlayMove:
+		body = m.renderMoveOverlay(boxW)
+
 	case OverlayReact:
 		body = strings.Join([]string{
 			m.styles.ModalTitle.Render("Add / Toggle Reaction  (1-6 quick pick, or type :shortcode: / emoji)"),
@@ -781,8 +799,12 @@ func (m *Model) renderOverlay(_ string) string {
 			{"/act N", "Run action N (button or menu option) of the selected bot message"},
 			{"/<command>", "Run a bot's slash command (Tab completes; /name@bot when names clash)"},
 			{"/dismiss", "Hide bot replies that only you see"},
-			{"/quote <text>", "Reply quoting the selected message"},
-			{"/scheduled", "List / cancel your scheduled messages"},
+			{"Q", "Quote-reply to the selected message (then type, Enter sends)"},
+			{"/schedule <when> <text>", "Schedule a message: in 2h, 15:30, tomorrow 9:00, mon 9:00, 2027-01-05 08:00"},
+			{"/scheduled", "Scheduled messages: send now, reschedule, edit, cancel"},
+			{"f / m  (sidebar)", "Favourite / move the conversation to a section (or /fav, /move)"},
+			{"K / J  (sidebar)", "Move the conversation up / down in its section"},
+			{"S  or  /sections", "Create, rename, sort, reorder and delete sidebar sections"},
 			{"/poll \"Q\" \"A\" \"B\"", "Create an encrypted poll"},
 			{"/dm <user>  /logout", "Start a DM / log out and wipe local keys"},
 			{"Ctrl+C / Ctrl+Q / q", "Quit hytte-tui (q in NORMAL mode, or /quit)"},

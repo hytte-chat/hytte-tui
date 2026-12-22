@@ -28,8 +28,9 @@ type evGroupsChanged struct{}
 type evBotCommandsChanged struct{}
 
 type scheduledLoadedMsg struct {
-	items []*client.Scheduled
-	err   error
+	items  []*client.Scheduled
+	err    error
+	reload bool // after a change: keep the cursor
 }
 
 // ephemeralNote is a bot reply only this account sees (not stored), or the
@@ -43,70 +44,6 @@ type ephemeralNote struct {
 }
 
 const maxEphemeralPerConv = 3
-
-// ── Favourites ──────────────────────────────────────────────────────────────
-
-// orderFavourites moves favourites to the front, in the order of favs.
-func orderFavourites(chs []client.Channel, favs []int64) []client.Channel {
-	if len(favs) == 0 {
-		return chs
-	}
-	pos := make(map[int64]int, len(favs))
-	for i, id := range favs {
-		pos[id] = i
-	}
-	out := append([]client.Channel(nil), chs...)
-	sort.SliceStable(out, func(i, j int) bool {
-		pi, fi := pos[out[i].ID]
-		pj, fj := pos[out[j].ID]
-		if fi != fj {
-			return fi
-		}
-		return fi && pi < pj
-	})
-	return out
-}
-
-func (m *Model) isFavourite(id int64) bool { return m.favSet[id] }
-
-func (m *Model) setFavourites(p *client.SidebarPrefs) {
-	m.favs = p.Favourites()
-	m.favSet = make(map[int64]bool, len(m.favs))
-	for _, id := range m.favs {
-		m.favSet[id] = true
-	}
-	activeID := m.activeCh
-	m.refreshFromClient()
-	m.activeCh = activeID
-}
-
-func (m *Model) loadPrefsCmd() tea.Cmd {
-	c := m.client
-	if c == nil {
-		return nil
-	}
-	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
-		p, err := c.SidebarPrefs(ctx)
-		if err != nil {
-			return nil
-		}
-		return evPrefs{prefs: p}
-	}
-}
-
-// sidebarSection names the sidebar group of a conversation.
-func (m *Model) sidebarSection(ch client.Channel) string {
-	switch {
-	case m.isFavourite(ch.ID):
-		return "FAVOURITES"
-	case ch.Kind == client.KindDM || ch.Kind == client.KindGroup:
-		return "DIRECT MESSAGES"
-	default:
-		return "CHANNELS"
-	}
-}
 
 // ── User groups ─────────────────────────────────────────────────────────────
 
@@ -255,7 +192,8 @@ func ResolveBotCommand(raw string, cmds []BotCmd) (cmd BotCmd, args string, ok b
 // builtinSlash are hytte-tui's own commands (ParseSlashCommand).
 var builtinSlash = []string{
 	"upload", "download", "play", "open", "poll", "dm", "verify", "approve", "react", "search", "jump",
-	"help", "logout", "quit", "act", "scheduled", "dismiss", "quote",
+	"help", "logout", "quit", "act", "scheduled", "schedule", "dismiss", "quote",
+	"fav", "move", "sections",
 }
 
 // commandsHere lists bot commands for the conversation the composer targets.
@@ -504,94 +442,58 @@ func (m *Model) formatForward(msg *client.Message, width int) []string {
 	return append(parts, strings.Join(quoted, "\n"))
 }
 
-// ── Scheduled messages ──────────────────────────────────────────────────────
+const quoteHint = "To quote a message: Esc, select it with j/k, press Q, then type your reply"
 
-func (m *Model) loadScheduledCmd() tea.Cmd {
-	c := m.client
-	if c == nil {
+// startQuote puts the composer into quote-reply mode for msg.
+func (m *Model) startQuote(msg *client.Message) tea.Cmd {
+	if msg == nil {
+		return m.setFlash("Select a message to quote first", true)
+	}
+	if msg.Err != nil || client.QuoteOf(msg) == nil {
+		return m.setFlash("This message can't be quoted", true)
+	}
+	m.quoting = msg
+	m.editingMsg = nil
+	m.editingSched = nil
+	m.focus = FocusComposer
+	return m.composer.Focus()
+}
+
+func (m *Model) sendQuoteCmd(text string) tea.Cmd {
+	q := m.quoting
+	m.quoting = nil
+	if q == nil || m.client == nil {
 		return nil
 	}
-	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
-		items, err := c.ListScheduled(ctx)
-		for _, it := range items {
-			it.Text = render.SanitizeText(it.Text)
-			it.Error = render.SanitizeInline(it.Error)
-		}
-		return scheduledLoadedMsg{items: items, err: err}
+	ch, parent := m.composerConv()
+	if q.Channel != ch {
+		return m.setFlash("The quoted message is in another conversation", true)
 	}
-}
-
-func (m *Model) cancelScheduledCmd(id int64) tea.Cmd {
 	c := m.client
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		if err := c.CancelScheduled(ctx, id); err != nil {
-			return scheduledLoadedMsg{err: err}
+		if _, err := c.SendQuote(ctx, ch, parent, text, q); err != nil {
+			return actionResultMsg{err: err}
 		}
-		items, err := c.ListScheduled(ctx)
-		for _, it := range items {
-			it.Text = render.SanitizeText(it.Text)
-			it.Error = render.SanitizeInline(it.Error)
-		}
-		return scheduledLoadedMsg{items: items, err: err}
+		return nil
 	}
 }
 
-func (m *Model) renderScheduledOverlay(boxW int) string {
-	lines := []string{m.styles.ModalTitle.Render("Scheduled messages  (↑/↓ move · x cancel · Esc close)"), ""}
-	if m.scheduled == nil {
-		lines = append(lines, m.styles.MsgTimestamp.Render("  Loading…"))
-	} else if len(m.scheduled) == 0 {
-		lines = append(lines, m.styles.MsgTimestamp.Render("  No scheduled messages. Schedule them in the web app."))
+// quoteLabel is the composer line shown while quoting.
+func (m *Model) quoteLabel(width int) string {
+	q := m.quoting
+	author := q.Author
+	if u, ok := m.userByName[q.Author]; ok {
+		author = u.DisplayName()
 	}
-	for i, s := range m.scheduled {
-		where := "#?"
-		if ch, ok := m.channelByID(s.Channel); ok {
-			where = ChannelLabel(ch, m.userByName, m.me())
-		}
-		if s.Parent > 0 {
-			where += " (thread)"
-		}
-		status := ""
-		switch s.Status {
-		case "failed":
-			status = " " + m.styles.MsgWarn.Render("✗ failed: "+s.Error)
-		case "reencrypt":
-			status = " " + m.styles.MsgTimestamp.Render("(re-encrypting)")
-		}
-		text := strings.Join(strings.Fields(s.Text), " ")
-		if text == "" {
-			text = "🔒 (can't be read on this device)"
-		}
-		row := fmt.Sprintf("%s · %s%s\n   %s", s.SendAt.Local().Format("Mon Jan 2 15:04"), where, status, truncateStr(text, boxW-10))
-		if i == m.modalCursor {
-			lines = append(lines, m.styles.ModalSelected.Width(boxW-6).Render(row))
-		} else {
-			lines = append(lines, m.styles.ModalItem.Width(boxW-6).Render(row))
-		}
+	text := q.Text
+	if q.Forward != nil {
+		text = q.Forward.T
 	}
-	return strings.Join(lines, "\n")
-}
-
-func (m *Model) handleScheduledKey(key string) tea.Cmd {
-	switch key {
-	case "up", "k":
-		if m.modalCursor > 0 {
-			m.modalCursor--
-		}
-	case "down", "j":
-		if m.modalCursor < len(m.scheduled)-1 {
-			m.modalCursor++
-		}
-	case "x", "delete", "d":
-		if m.modalCursor >= 0 && m.modalCursor < len(m.scheduled) {
-			return m.cancelScheduledCmd(m.scheduled[m.modalCursor].ID)
-		}
-	case "q", "enter":
-		m.closeOverlay()
+	if text == "" && len(q.Attachments) > 0 {
+		text = "📎 " + q.Attachments[0].Name
 	}
-	return nil
+	text = strings.Join(strings.Fields(text), " ")
+	return truncateStr("❝ Quoting "+author+": "+text, max(20, width-24)) + "  (Esc to cancel)"
 }
