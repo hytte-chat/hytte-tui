@@ -616,6 +616,9 @@ func FormatAttachment(st theme.Styles, a e2e.Attachment) string {
 	if name == "" {
 		name = "attachment"
 	}
+	if a.Voice != nil && a.Voice.D > 0 {
+		return st.MsgAttach.Render(fmt.Sprintf("🎤 Voice message %s · p:play · o:save", FormatDuration(a.Voice.D)))
+	}
 	icon := "📎"
 	hint := "o:save"
 	switch media.SafeMediaKind(a.Type, a.Name) {
@@ -630,6 +633,15 @@ func FormatAttachment(st theme.Styles, a e2e.Attachment) string {
 		hint = "p:open · o:save"
 	}
 	return st.MsgAttach.Render(fmt.Sprintf("%s %s (%s) · %s", icon, name, HumanBytes(a.Size), hint))
+}
+
+// FormatDuration formats seconds as m:ss (voice messages are at most 5 minutes).
+func FormatDuration(sec float64) string {
+	n := int(sec + 0.5)
+	if n < 0 {
+		n = 0
+	}
+	return fmt.Sprintf("%d:%02d", n/60, n%60)
 }
 
 // HumanBytes formats byte counts compactly.

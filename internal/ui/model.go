@@ -44,6 +44,9 @@ const (
 	OverlayUpload
 	OverlayDownload
 	OverlayReact
+	OverlayScheduled
+	OverlaySections
+	OverlayMove
 )
 
 // Config configures the Bubble Tea model.
@@ -187,6 +190,34 @@ type Model struct {
 	gifTickRunning bool
 	tempVault      *media.TempVault
 
+	// 1.3
+	// Sidebar layout: prefs = prefsBase (from the server) + unsaved ops.
+	prefs         *client.SidebarPrefs
+	prefsBase     *client.SidebarPrefs
+	prefsPending  []client.SidebarOp
+	prefsInflight []client.SidebarOp
+	prefsSeq      int
+	sideGroups    []sideGroup
+	moveCh        client.Channel // OverlayMove
+	// One-line prompt inside an overlay ("" = none): newSection,
+	// renameSection, newSectionFor, reschedule.
+	prompt         string
+	promptSection  string
+	promptSched    int64
+	confirmSection string
+	confirmSched   int64
+	quoting        *client.Message   // composer posts a quote-reply to it
+	editingSched   *client.Scheduled // composer edits this scheduled message
+	groups         []client.Group
+	myGroups       []string // handles (lower case) of groups I'm in
+	ephemerals     []ephemeralNote
+	scheduled      []*client.Scheduled
+	pendingAct     struct {
+		msg   int
+		n     int
+		until time.Time
+	}
+
 	confirmDeleteID int
 	flash           string
 	flashErr        bool
@@ -239,6 +270,7 @@ func New(cfg Config) *Model {
 	}
 
 	m := &Model{
+		prefs:          client.ApplySidebarOps(nil),
 		client:         cfg.Client,
 		serverURL:      strings.TrimRight(cfg.ServerURL, "/"),
 		search:         cfg.Search,
@@ -317,6 +349,14 @@ func (m *Model) bindClientHandlers(c *client.Client) {
 		PollUpdate: func(ch int64, id int, state *client.PollState) {
 			m.emit(evPollUpdate{channel: ch, id: id, state: state})
 		},
+		Ephemeral: func(e *client.Ephemeral) {
+			m.emit(evEphemeral{e: e})
+		},
+		Prefs: func(p *client.SidebarPrefs) {
+			m.emit(evPrefs{prefs: p})
+		},
+		GroupsChanged:      func() { m.emit(evGroupsChanged{}) },
+		BotCommandsChanged: func() { m.emit(evBotCommandsChanged{}) },
 		ServerError: func(text string) {
 			m.emit(evServerError{text: render.SanitizeInline(text)})
 		},
@@ -401,7 +441,17 @@ func (m *Model) refreshFromClient() {
 	for i := range chs {
 		chs[i] = sanitizeChannel(chs[i])
 	}
-	m.channels = sortChannels(chs, m.userByName, m.me())
+	var cursorID int64
+	if m.sideCursor >= 0 && m.sideCursor < len(m.channels) {
+		cursorID = m.channels[m.sideCursor].ID
+	}
+	m.channels = chs
+	m.relayout()
+	for i, ch := range m.channels {
+		if ch.ID == cursorID {
+			m.sideCursor = i
+		}
+	}
 }
 
 func sortChannels(chs []client.Channel, users map[string]client.User, me string) []client.Channel {

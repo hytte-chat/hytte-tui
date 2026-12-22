@@ -292,9 +292,10 @@ func ParseSlashCommand(raw string) (SlashCommand, bool) {
 	}
 	name, rest, _ := strings.Cut(s[1:], " ")
 	name = strings.ToLower(strings.TrimSpace(name))
-	switch name {
-	case "upload", "download", "play", "open", "poll", "dm", "verify", "approve", "react", "search", "jump", "help", "logout", "quit":
-		return SlashCommand{Name: name, Args: strings.TrimSpace(rest)}, true
+	for _, b := range builtinSlash {
+		if name == b {
+			return SlashCommand{Name: name, Args: strings.TrimSpace(rest)}, true
+		}
 	}
 	return SlashCommand{}, false
 }

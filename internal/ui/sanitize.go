@@ -46,6 +46,28 @@ func sanitizeMessage(msg *client.Message) *client.Message {
 		p.Options = opts
 		cp.Poll = &p
 	}
+	if q := cp.Quote; q != nil {
+		cp.Quote = &e2e.Quote{ID: q.ID, A: render.SanitizeInline(q.A), TS: q.TS, X: render.SanitizeInline(q.X)}
+	}
+	if f := cp.Forward; f != nil {
+		cp.Forward = &e2e.Forward{A: render.SanitizeInline(f.A), T: render.SanitizeText(f.T), TS: f.TS,
+			From: render.SanitizeInline(f.From), C: render.SanitizeText(f.C)}
+	}
+	if ui := cp.UI; ui != nil {
+		nu := &e2e.UI{}
+		for _, b := range ui.Buttons {
+			nu.Buttons = append(nu.Buttons, e2e.UIButton{ID: b.ID, Label: render.SanitizeInline(b.Label),
+				Style: b.Style, Confirm: render.SanitizeInline(b.Confirm)})
+		}
+		if sel := ui.Select; sel != nil {
+			ns := &e2e.UISelect{ID: sel.ID, Placeholder: render.SanitizeInline(sel.Placeholder)}
+			for _, o := range sel.Options {
+				ns.Options = append(ns.Options, e2e.UISelectItem{Value: o.Value, Label: render.SanitizeInline(o.Label)})
+			}
+			nu.Select = ns
+		}
+		cp.UI = nu
+	}
 	if len(cp.Reactions) > 0 {
 		rs := make([]client.Reaction, len(cp.Reactions))
 		for i, r := range cp.Reactions {

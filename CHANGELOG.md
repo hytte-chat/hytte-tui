@@ -4,6 +4,20 @@ All notable changes to `hytte-tui` will be documented in this file.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-22
+
+### Added
+- **Quotes and forwards:** quote-replies show the quoted message above the reply as `│ @alice: excerpt`, using the original when it is loaded. Forwards show "↪ Forwarded from @alice · #channel" with the forwarded text. To quote-reply, select a message and press `Q`: the composer shows what you're quoting until you send (Esc cancels).
+- **Voice messages** show as `🎤 Voice message 0:42`; `p` plays and `o` saves them like other attachments.
+- **Scheduled messages:** `/schedule <when> <message>` schedules a message for the current conversation or thread. Times can be `in 30m`, `in 2h`, `15:30`, `9am`, `tomorrow`, `tomorrow 14:00`, `mon 9:00` or `2027-01-05 08:00`. `/scheduled` lists them with their time, conversation and status: `s` sends one now, `r` reschedules, `e` edits the text in the composer and `x` cancels (pressed twice).
+- **User groups:** `@` completion offers groups, and a mention of a group you're in highlights the message (`@ you`) and notifies like a personal mention.
+- **Bot commands:** `/` completes the commands of the bots in the conversation (`/name@bot` when names clash). Bot replies only you see appear above the composer; `/dismiss` hides them.
+- **Bot buttons:** buttons and menu options on bot messages are numbered; select the message and press `1`–`9` or type `/act N`. Actions that ask for confirmation run when repeated within 15 seconds.
+- **Sidebar sections and favourites**, synced with the web app: the sidebar shows your Favourites and sections in their sort order. In the sidebar, `f` stars a conversation, `m` moves it to a section (or a new one) and `K`/`J` move it up or down in a section in your own order; `/fav` and `/move` do the same for the open conversation. `S` or `/sections` creates, renames, sorts (your order, A–Z, recent activity), reorders and deletes sections. Collapsed sections are shown expanded.
+
+### Changed
+- Requires `hyttechat.com/hytte` v1.3.0.
+
 ## [0.3.0] - 2026-12-21
 
 ### Security
