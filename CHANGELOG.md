@@ -4,6 +4,18 @@ All notable changes to `hytte-tui` will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+- **Quotes and forwards:** quote-replies show the quoted message above the reply as `│ @alice: excerpt`, using the original when it is loaded. Forwards show "↪ Forwarded from @alice · #channel" with the forwarded text. `/quote <text>` replies quoting the selected message.
+- **Voice messages** show as `🎤 Voice message 0:42`; `p` plays and `o` saves them like other attachments.
+- **Scheduled messages:** `/scheduled` lists your scheduled messages with their time, conversation and status; `x` cancels one. Scheduling itself is in the web app.
+- **User groups:** `@` completion offers groups, and a mention of a group you're in highlights the message (`@ you`) and notifies like a personal mention.
+- **Bot commands:** `/` completes the commands of the bots in the conversation (`/name@bot` when names clash). Bot replies only you see appear above the composer; `/dismiss` hides them.
+- **Bot buttons:** buttons and menu options on bot messages are numbered; select the message and press `1`–`9` or type `/act N`. Actions that ask for confirmation run when repeated within 15 seconds.
+- **Favourites:** conversations you starred in the web app are listed first, under FAVOURITES. Editing favourites and custom sections is still web-only.
+
+### Changed
+- Requires `hyttechat.com/hytte` v1.3.0.
+
 ## [0.3.0] - 2026-12-21
 
 ### Security

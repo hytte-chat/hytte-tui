@@ -14,7 +14,6 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"hyttechat.com/hytte-tui/internal/media"
-	"hyttechat.com/hytte-tui/internal/notify"
 	"hyttechat.com/hytte-tui/internal/render"
 	"hyttechat.com/hytte/pkg/client"
 	"hyttechat.com/hytte/pkg/e2e"
@@ -78,7 +77,42 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case evReady:
-		return m, tea.Batch(waitEventCmd(m.events), m.handleReady())
+		m.refreshGroups()
+		return m, tea.Batch(waitEventCmd(m.events), m.handleReady(), m.loadPrefsCmd())
+
+	case evEphemeral:
+		if e := msg.e; e != nil {
+			m.addEphemeral(ephemeralNote{channel: e.Channel, parent: e.Parent,
+				from: render.SanitizeInline(e.From), text: render.SanitizeText(e.Text)})
+		}
+		return m, waitEventCmd(m.events)
+
+	case evPrefs:
+		if msg.prefs != nil {
+			m.setFavourites(msg.prefs)
+		}
+		return m, waitEventCmd(m.events)
+
+	case evGroupsChanged:
+		m.refreshGroups()
+		return m, waitEventCmd(m.events)
+
+	case evBotCommandsChanged:
+		m.refreshCompletions()
+		return m, waitEventCmd(m.events)
+
+	case scheduledLoadedMsg:
+		if msg.err != nil {
+			return m, m.setFlash(msg.err.Error(), true)
+		}
+		m.scheduled = msg.items
+		if m.scheduled == nil {
+			m.scheduled = []*client.Scheduled{}
+		}
+		if m.modalCursor >= len(m.scheduled) {
+			m.modalCursor = max(0, len(m.scheduled)-1)
+		}
+		return m, nil
 
 	case initReadyMsg:
 		return m, m.handleReady()
@@ -482,7 +516,7 @@ func (m *Model) handleIncomingMessage(msg *client.Message) tea.Cmd {
 		}
 		if m.notify != nil && msg.Err == nil {
 			isDM := ok && (ch.Kind == client.KindDM || ch.Kind == client.KindGroup)
-			if isDM || notify.MentionsUser(msg.Text, m.me()) {
+			if isDM || MentionsMe(msg.Text, m.me(), m.myGroups) {
 				author := msg.Author
 				if u, ok := m.userByName[msg.Author]; ok {
 					author = u.DisplayName()
@@ -1141,6 +1175,18 @@ func (m *Model) submitComposer() (tea.Model, tea.Cmd) {
 		m.completions = nil
 		return m.execSlashCommand(cmd)
 	}
+	if m.editingMsg == nil && strings.HasPrefix(raw, "/") {
+		bc, args, ok, errText := ResolveBotCommand(raw, m.commandsHere())
+		if errText != "" {
+			return m, m.setFlash(errText, true)
+		}
+		if ok {
+			ch, parent := m.composerConv()
+			m.composer.Reset()
+			m.completions = nil
+			return m, m.runBotCommandCmd(bc, args, ch, parent)
+		}
+	}
 
 	chID := m.activeCh
 	if chID == 0 {
@@ -1237,6 +1283,39 @@ func (m *Model) execSlashCommand(cmd SlashCommand) (tea.Model, tea.Cmd) {
 			return m, m.setFlash(`Usage: /poll "Question" "Option 1" "Option 2"`, true)
 		}
 		return m, m.sendPollCmd(m.activeCh, q, opts)
+	case "act":
+		sel := m.selectedMessage()
+		n, err := strconv.Atoi(strings.TrimSpace(cmd.Args))
+		if sel == nil || err != nil {
+			return m, m.setFlash("Usage: /act <number> (with a bot message selected)", true)
+		}
+		return m, m.actOn(sel, n)
+	case "scheduled":
+		m.scheduled = nil
+		m.modalCursor = 0
+		m.overlay = OverlayScheduled
+		m.composer.Blur()
+		return m, m.loadScheduledCmd()
+	case "dismiss":
+		if m.dismissEphemerals() == 0 {
+			return m, m.setFlash("Nothing to dismiss here", false)
+		}
+		return m, nil
+	case "quote":
+		sel := m.selectedMessage()
+		if sel == nil || sel.Err != nil || cmd.Args == "" {
+			return m, m.setFlash("Usage: /quote <reply> (with a message selected)", true)
+		}
+		ch, parent := m.composerConv()
+		c := m.client
+		return m, func() tea.Msg {
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			if _, err := c.SendQuote(ctx, ch, parent, cmd.Args, sel); err != nil {
+				return actionResultMsg{err: err}
+			}
+			return nil
+		}
 	case "jump":
 		ref, ok := render.ParsePermalink(cmd.Args, m.serverURL)
 		if !ok {
@@ -1418,6 +1497,9 @@ func (m *Model) handleNavKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				if idx >= 0 && idx < len(sel.Poll.Options) {
 					return m, m.votePollCmd(sel, sel.Poll.Options[idx].ID)
 				}
+			}
+			if sel != nil && sel.UI != nil {
+				return m, m.actOn(sel, int(key[0]-'0'))
 			}
 		}
 	}
@@ -1676,6 +1758,8 @@ func (m *Model) handleOverlayKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 
 	switch m.overlay {
+	case OverlayScheduled:
+		return m, m.handleScheduledKey(key)
 	case OverlayHelp:
 		if key == "?" || key == "q" || key == "enter" {
 			m.closeOverlay()
@@ -1805,7 +1889,19 @@ func (m *Model) handleOverlayKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 // ── Helpers ─────────────────────────────────────────────────────────────────
 
 func (m *Model) refreshCompletions() {
-	m.completions = ActiveCompletions(m.composer.Value(), m.users, m.me(), 6)
+	val := m.composer.Value()
+	if sc := slashCompletions(val, m.commandsHere(), 6); sc != nil {
+		m.completions = sc
+		m.compIdx = 0
+		return
+	}
+	m.completions = ActiveCompletions(val, m.users, m.me(), 6)
+	if g := groupCompletions(val, m.groups, 0); len(g) > 0 {
+		m.completions = append(g, m.completions...)
+		if len(m.completions) > 6 {
+			m.completions = m.completions[:6]
+		}
+	}
 	if m.compIdx >= len(m.completions) {
 		m.compIdx = 0
 	}

@@ -66,3 +66,7 @@ require (
 	golang.org/x/sys v0.51.0 // indirect
 	golang.org/x/text v0.45.0 // indirect
 )
+
+// Until hytte 1.3.0 is released, build against the checkout next to this
+// repo (hytte-chat/hytte). Remove at release (Phase 8).
+replace hyttechat.com/hytte => ../hytte

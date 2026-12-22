@@ -44,6 +44,7 @@ const (
 	OverlayUpload
 	OverlayDownload
 	OverlayReact
+	OverlayScheduled
 )
 
 // Config configures the Bubble Tea model.
@@ -187,6 +188,19 @@ type Model struct {
 	gifTickRunning bool
 	tempVault      *media.TempVault
 
+	// 1.3
+	favs       []int64
+	favSet     map[int64]bool
+	groups     []client.Group
+	myGroups   []string // handles (lower case) of groups I'm in
+	ephemerals []ephemeralNote
+	scheduled  []*client.Scheduled
+	pendingAct struct {
+		msg   int
+		n     int
+		until time.Time
+	}
+
 	confirmDeleteID int
 	flash           string
 	flashErr        bool
@@ -317,6 +331,14 @@ func (m *Model) bindClientHandlers(c *client.Client) {
 		PollUpdate: func(ch int64, id int, state *client.PollState) {
 			m.emit(evPollUpdate{channel: ch, id: id, state: state})
 		},
+		Ephemeral: func(e *client.Ephemeral) {
+			m.emit(evEphemeral{e: e})
+		},
+		Prefs: func(p *client.SidebarPrefs) {
+			m.emit(evPrefs{prefs: p})
+		},
+		GroupsChanged:      func() { m.emit(evGroupsChanged{}) },
+		BotCommandsChanged: func() { m.emit(evBotCommandsChanged{}) },
 		ServerError: func(text string) {
 			m.emit(evServerError{text: render.SanitizeInline(text)})
 		},
@@ -401,7 +423,7 @@ func (m *Model) refreshFromClient() {
 	for i := range chs {
 		chs[i] = sanitizeChannel(chs[i])
 	}
-	m.channels = sortChannels(chs, m.userByName, m.me())
+	m.channels = orderFavourites(sortChannels(chs, m.userByName, m.me()), m.favs)
 }
 
 func sortChannels(chs []client.Channel, users map[string]client.User, me string) []client.Channel {

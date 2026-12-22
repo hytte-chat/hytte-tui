@@ -120,17 +120,19 @@ func (m *Model) renderSidebar(width, height int) string {
 		lines = append(lines, m.styles.SideHeader.Width(innerW).Render(title))
 	}
 
-	addHead("CHANNELS")
-	hasDMs := false
+	section := ""
 	for i, ch := range m.channels {
-		if ch.Kind == client.KindDM || ch.Kind == client.KindGroup {
-			if !hasDMs {
-				hasDMs = true
+		if s := m.sidebarSection(ch); s != section {
+			if section != "" {
 				lines = append(lines, "")
-				addHead("DIRECT MESSAGES")
 			}
+			section = s
+			addHead(s)
 		}
 		lines = append(lines, m.renderSidebarRow(i, ch, innerW))
+	}
+	if section == "" {
+		addHead("CHANNELS")
 	}
 
 	// People summary at bottom of sidebar.
@@ -225,14 +227,25 @@ func (m *Model) renderMainColumn(width, height int) string {
 	typingStr := m.renderTypingLine(m.activeCh, 0, width)
 	compPopup := m.renderCompletions(width)
 	composer := m.renderComposer(width)
+	eph := m.renderEphemerals(width)
 
 	compH := lipgloss.Height(composer)
 	popupH := 0
 	if compPopup != "" {
 		popupH = lipgloss.Height(compPopup)
 	}
+	ephH := 0
+	if eph != "" {
+		// Keep at least a few lines of messages: show only the newest part.
+		ls := strings.Split(eph, "\n")
+		if limit := height / 3; len(ls) > limit && limit > 0 {
+			ls = ls[len(ls)-limit:]
+		}
+		eph = strings.Join(ls, "\n")
+		ephH = len(ls)
+	}
 	typingH := 1
-	msgH := height - compH - popupH - typingH
+	msgH := height - compH - popupH - typingH - ephH
 	if msgH < 4 {
 		msgH = 4
 	}
@@ -240,6 +253,9 @@ func (m *Model) renderMainColumn(width, height int) string {
 	msgPane := m.renderMessageStream(m.activeMessages(), m.msgCursor, m.focus == FocusMessages, width, msgH, m.hasMore[m.activeCh])
 
 	parts := []string{msgPane, typingStr}
+	if eph != "" {
+		parts = append(parts, eph)
+	}
 	if compPopup != "" {
 		parts = append(parts, compPopup)
 	}
@@ -383,6 +399,9 @@ func (m *Model) renderOneMessage(msg *client.Message, width int, selected bool) 
 	if msg.Err == nil && !msg.Verified {
 		meta += " " + m.styles.MsgWarn.Render("⚠ unverified")
 	}
+	if msg.Err == nil && !strings.EqualFold(msg.Author, m.me()) && MentionsMe(msg.Text, m.me(), m.myGroups) {
+		meta += " " + lipgloss.NewStyle().Foreground(theme.Orange).Bold(true).Render("@ you")
+	}
 
 	header := fmt.Sprintf("%s%s  %s%s", authorStyled, botTag, ts, meta)
 	bodyW := width - 4
@@ -392,6 +411,9 @@ func (m *Model) renderOneMessage(msg *client.Message, width int, selected bool) 
 
 	var parts []string
 	parts = append(parts, header)
+	if msg.Err == nil && msg.Quote != nil {
+		parts = append(parts, m.formatQuote(msg, bodyW))
+	}
 
 	switch {
 	case msg.Err != nil:
@@ -423,9 +445,16 @@ func (m *Model) renderOneMessage(msg *client.Message, width int, selected bool) 
 			}
 		}
 		parts = append(parts, render.FormatPoll(m.styles, msg.Poll, msg.PollState, tallies, myVotes, bodyW))
+	case msg.Forward != nil:
+		parts = append(parts, m.formatForward(msg, bodyW)...)
 	default:
 		if md := m.md.Render(msg.Text, bodyW); md != "" {
 			parts = append(parts, md)
+		}
+	}
+	if msg.Err == nil && msg.UI != nil {
+		if ui := m.formatUI(msg.UI, bodyW); ui != "" {
+			parts = append(parts, ui)
 		}
 	}
 
@@ -721,6 +750,9 @@ func (m *Model) renderOverlay(_ string) string {
 	case OverlayUpload, OverlayDownload:
 		body = m.renderPickerModal(boxW)
 
+	case OverlayScheduled:
+		body = m.renderScheduledOverlay(boxW)
+
 	case OverlayReact:
 		body = strings.Join([]string{
 			m.styles.ModalTitle.Render("Add / Toggle Reaction  (1-6 quick pick, or type :shortcode: / emoji)"),
@@ -745,7 +777,12 @@ func (m *Model) renderOverlay(_ string) string {
 			{"y / Y / J / L", "Copy permalink / plaintext / jump mark / open URL in browser"},
 			{"o  or  /download", "Open folder picker to decrypt & save attachment"},
 			{"p  or  /play", "Decrypt & play/view video, audio, or image in external player"},
-			{"1–9", "Vote on selected encrypted poll"},
+			{"1–9", "Vote on selected poll / run a bot message's action"},
+			{"/act N", "Run action N (button or menu option) of the selected bot message"},
+			{"/<command>", "Run a bot's slash command (Tab completes; /name@bot when names clash)"},
+			{"/dismiss", "Hide bot replies that only you see"},
+			{"/quote <text>", "Reply quoting the selected message"},
+			{"/scheduled", "List / cancel your scheduled messages"},
 			{"/poll \"Q\" \"A\" \"B\"", "Create an encrypted poll"},
 			{"/dm <user>  /logout", "Start a DM / log out and wipe local keys"},
 			{"Ctrl+C / Ctrl+Q / q", "Quit hytte-tui (q in NORMAL mode, or /quit)"},
