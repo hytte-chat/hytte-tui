@@ -4,6 +4,8 @@ All notable changes to `hytte-tui` will be documented in this file.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-22
+
 ### Added
 - **Quotes and forwards:** quote-replies show the quoted message above the reply as `│ @alice: excerpt`, using the original when it is loaded. Forwards show "↪ Forwarded from @alice · #channel" with the forwarded text. To quote-reply, select a message and press `Q`: the composer shows what you're quoting until you send (Esc cancels).
 - **Voice messages** show as `🎤 Voice message 0:42`; `p` plays and `o` saves them like other attachments.

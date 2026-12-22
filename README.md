@@ -14,7 +14,8 @@ Everything is encrypted, decrypted, and signed locally in your terminal — iden
 - **Nord theme & responsive layout**: Sidebar (channels, private channels, DMs, unread badges, presence), main message pane (syntax-highlighted Markdown, reactions, encrypted polls, jump-mark previews), collapsible thread pane, and multi-line composer.
 - **Fast keyboard workflow**: Vim-style navigation (`j`/`k`/`g`/`G`), `Ctrl+K` fuzzy quick switcher, `:emoji:` and `@mention` tab-completion, interactive TUI file & folder picker for encrypted upload/download, high-resolution inline images & animated GIFs via `go-termimg` (**Kitty Graphics Protocol** with `U+10EEEE` Unicode placeholders, **Sixel**, **iTerm2**, and automatic halfblock fallback + video thumbnail & external playback via `p`), unbroken OSC 8 clickable links (`Ctrl+Click` + `L` to open), and OSC 52 copy-link (`y`) / jump marks (`J`).
 - **Local encrypted search (`Ctrl+F`)**: Full-text search over decrypted messages with `from:`, `in:`, `has:file`, and `is:thread` filters. Optionally persisted on disk sealed with AES-256-GCM under a key derived from your own X25519 identity (`--no-cache` disables disk persistence).
-- **Notifications**: Terminal bell and OS desktop notifications for DMs and `@mentions` (`@you`, `@here`, `@channel`, `@all`).
+- **Notifications**: Terminal bell and OS desktop notifications for DMs and `@mentions` (`@you`, `@here`, `@channel`, `@all`, and user groups you're in).
+- **hytte 1.3**: quote-replies (`Q`) and forwards, voice messages (play/save), scheduled messages (`/schedule`, `/scheduled`), favourites and sidebar sections synced with the web app, bot slash commands with completion, replies only you see, and bot buttons as numbered actions.
 
 ## Quick Start
 
@@ -77,7 +78,11 @@ You can also set `HYTTE_SERVER` and `HYTTE_USER` in your shell environment, or l
 | `J` / `L` | Jump to a permalink / open web link in browser |
 | `o` | Open folder picker to decrypt & save attachment |
 | `p` | Decrypt & play video/audio or view image in external player |
-| `1`–`9` | Vote on the selected encrypted poll |
+| `1`–`9` | Vote on the selected poll, or run that action of a bot message |
+| `Q` | Quote-reply to the selected message (then type; `Esc` cancels) |
+| `f` / `m` (sidebar) | Favourite / move the conversation to a section |
+| `K` / `J` (sidebar) | Move the conversation up / down in its section |
+| `S` (sidebar) | Manage sidebar sections (create, rename, sort, reorder, delete) |
 | `/` | Open local search |
 | `?` | Show keybindings help |
 
@@ -93,6 +98,10 @@ You can also set `HYTTE_SERVER` and `HYTTE_USER` in your shell environment, or l
 - `/react <emoji>` — react to the selected message
 - `/search [query]` — open local encrypted search
 - `/jump <permalink>` — jump to a message permalink
+- `/schedule <when> <message>` — schedule a message (`in 2h`, `15:30`, `9am`, `tomorrow 14:00`, `mon 9:00`, `2027-01-05 08:00`)
+- `/scheduled` — your scheduled messages: send now, reschedule, edit, cancel
+- `/fav`, `/move`, `/sections` — favourite or move the open conversation, manage sidebar sections
+- `/<command>` — run a bot's slash command (`/name@bot` when names clash); `/act N` runs action N of the selected bot message; `/dismiss` hides bot replies only you see
 - `/help` — show keybindings
 - `/logout` — sign out, delete keyring session, and wipe encrypted search cache
 - `/quit` — exit `hytte-tui`
